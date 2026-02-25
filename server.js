@@ -5,9 +5,6 @@ const cors = require('cors');
 const rateLimit = require('express-rate-limit');
 const helmet = require('helmet');
 const compression = require('compression');
-const jwt = require('jsonwebtoken');
-const bcrypt = require('bcryptjs');
-const nodemailer = require('nodemailer');
 const fs = require('fs');
 const path = require('path');
 
@@ -19,7 +16,6 @@ const leaderboard = require('./routes/leaderboard');
 
 const MONGO = process.env.MONGO_URI;
 const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, 'uploads');
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key-change-this';
 
 if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -31,24 +27,58 @@ const app = express();
 app.use(helmet());
 app.use(compression());
 
-// CORS configuration (restrictive in production)
+// ✅ CORS configuration - allows localhost + all Cloudflare Pages deployments
+const allowedOrigins = [
+  'http://localhost:3000',
+  'http://localhost:3001',
+];
+
+// Add FRONTEND_URL from env if set (e.g. https://frontend-sahil.pages.dev)
+if (process.env.FRONTEND_URL) {
+  allowedOrigins.push(process.env.FRONTEND_URL);
+}
+
 const corsOptions = {
-  origin: process.env.FRONTEND_URL || 'http://localhost:3000',
+  origin: function (origin, callback) {
+    // Allow requests with no origin (mobile apps, curl, Postman)
+    if (!origin) return callback(null, true);
+
+    // Allow if exact match
+    if (allowedOrigins.includes(origin)) return callback(null, true);
+
+    // Allow all Cloudflare Pages preview + production deployments
+    if (
+      origin.endsWith('.pages.dev') ||
+      origin.endsWith('.frontend-sahil.pages.dev')
+    ) {
+      return callback(null, true);
+    }
+
+    // Block everything else
+    console.warn('CORS blocked origin:', origin);
+    return callback(new Error('Not allowed by CORS'));
+  },
   credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
   optionsSuccessStatus: 200
 };
+
 app.use(cors(corsOptions));
+
+// Handle preflight requests explicitly
+app.options('*', cors(corsOptions));
 
 // Rate limiting
 const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // limit each IP to 100 requests per windowMs
+  windowMs: 15 * 60 * 1000,
+  max: 100,
   message: 'Too many requests from this IP, please try again later.'
 });
 
 const uploadLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 20, // limit each IP to 20 uploads per hour
+  windowMs: 60 * 60 * 1000,
+  max: 20,
   message: 'Upload limit exceeded. Please try again later.'
 });
 
